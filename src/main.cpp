@@ -1035,8 +1035,22 @@ void setup()
     // Set up API status callback for display updates
     transitAPI->setStatusCallback(onAPIStatus);
 
-    // For multi-panel configs, enable PSRAM fallback for large allocations
-    // DMA buffer for 4 panels uses ~64KB internal, leaving little for SSL (~40KB needed)
+    debugPrintln("debug1");
+
+    // Initialize display with correct brightness from config
+    // MUST happen before heap_caps_malloc_extmem_enable so DMA buffers
+    // land in internal RAM (PSRAM is not DMA-capable)
+    if (!displayManager.begin(config.brightness, config.panelRows))
+    {
+        debugPrintln("Display initialization failed!");
+        return;
+    }
+    debugPrintln("debug2");
+    displayManager.setConfig(&config);
+    logMemory("display_init");
+
+    // For multi-panel configs, redirect large mallocs to PSRAM to free
+    // internal RAM for SSL (~40KB needed). MUST be after display init.
     if (config.panelRows > 1 && heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > 0)
     {
         heap_caps_malloc_extmem_enable(1024);
@@ -1044,72 +1058,30 @@ void setup()
                       heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     }
 
-    // Initialize display with correct brightness from config
-    if (!displayManager.begin(config.brightness, config.panelRows))
-    {
-        debugPrintln("Display initialization failed!");
-        return;
-    }
-    displayManager.setConfig(&config);
-    logMemory("display_init");
-
     displayManager.drawStatus("Starting SpojBoard...", "FW v" FIRMWARE_RELEASE, COLOR_WHITE);
 
     // Create display render task on Core 1
-    // For multi-panel configs, allocate task stacks from PSRAM to free internal RAM for SSL
-    bool usePsramStacks = (config.panelRows > 1 && heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > 0);
-
-    if (usePsramStacks)
+    BaseType_t taskCreated = xTaskCreatePinnedToCore(
+        displayRenderTask, "DisplayRender", 12288, NULL, 2, &displayTaskHandle, 1);
+    if (taskCreated != pdPASS || displayTaskHandle == NULL)
     {
-        displayTaskStack = (StackType_t*)heap_caps_malloc(12288, MALLOC_CAP_SPIRAM);
-        if (displayTaskStack)
-        {
-            displayTaskHandle = xTaskCreateStaticPinnedToCore(
-                displayRenderTask, "DisplayRender", 12288 / sizeof(StackType_t),
-                NULL, 2, displayTaskStack, &displayTaskTCB, 1);
-            Serial.println("Display task: stack in PSRAM (12KB)");
-        }
+        Serial.println("FATAL: Failed to create display task!");
+        while (1) { delay(1000); }
     }
-
-    if (!displayTaskHandle)
-    {
-        // Fallback to internal RAM stack
-        BaseType_t taskCreated = xTaskCreatePinnedToCore(
-            displayRenderTask, "DisplayRender", 12288, NULL, 2, &displayTaskHandle, 1);
-        if (taskCreated != pdPASS || displayTaskHandle == NULL)
-        {
-            Serial.println("FATAL: Failed to create display task!");
-            while (1) { delay(1000); }
-        }
-        Serial.println("Display task: stack in internal RAM (12KB)");
-    }
+    Serial.println("Display task created");
 
     delay(100); // Give display task time to start
 
     // Create API fetch task on Core 1 (handles blocking HTTP calls)
-    if (usePsramStacks)
+    taskCreated = xTaskCreatePinnedToCore(
+        apiFetchTask, "APIFetch", 10240, NULL, 1, &apiFetchTaskHandle, 1);
+    if (taskCreated != pdPASS || apiFetchTaskHandle == NULL)
     {
-        apiTaskStack = (StackType_t*)heap_caps_malloc(10240, MALLOC_CAP_SPIRAM);
-        if (apiTaskStack)
-        {
-            apiFetchTaskHandle = xTaskCreateStaticPinnedToCore(
-                apiFetchTask, "APIFetch", 10240 / sizeof(StackType_t),
-                NULL, 1, apiTaskStack, &apiTaskTCB, 1);
-            Serial.println("API task: stack in PSRAM (10KB)");
-        }
+        Serial.println("FATAL: Failed to create API fetch task!");
+        while (1) { delay(1000); }
     }
+    Serial.println("API task created");
 
-    if (!apiFetchTaskHandle)
-    {
-        BaseType_t taskCreated = xTaskCreatePinnedToCore(
-            apiFetchTask, "APIFetch", 10240, NULL, 1, &apiFetchTaskHandle, 1);
-        if (taskCreated != pdPASS || apiFetchTaskHandle == NULL)
-        {
-            Serial.println("FATAL: Failed to create API fetch task!");
-            while (1) { delay(1000); }
-        }
-        Serial.println("API task: stack in internal RAM (10KB)");
-    }
     delay(100); // Give API task time to start
 
     // Try to connect to WiFi (will fall back to AP mode if fails)
@@ -1164,9 +1136,6 @@ void setup()
     {
         debugPrintln("Web server failed to start!");
     }
-
-    // Weather data is now passed via DisplayUpdateRequest snapshot pattern
-    // (no direct pointer sharing - thread-safe copy in signalDisplayUpdate)
 
     // Setup captive portal detection handlers
     if (wifiManager.isAPMode())
@@ -1229,6 +1198,7 @@ void setup()
     logTimestamp();
     debugPrintln("Setup complete!\n");
 }
+
 
 // ============================================================================
 // Main Loop

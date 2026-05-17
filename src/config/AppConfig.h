@@ -44,9 +44,9 @@
 // ============================================================================
 // Hardware Configuration (HUB75 Display)
 // ============================================================================
-#define PANEL_WIDTH 64
-#define PANEL_HEIGHT 32
-#define PANELS_NUMBER 2 // 128x32 total
+#define PANEL_WIDTH 128
+#define PANEL_HEIGHT 64
+#define PANELS_NUMBER 1 // 128x32 total
 #define MAX_POSSIBLE_DISPLAY_ROWS 7 // Maximum departure rows for largest supported display (128x64)
 
 // ============================================================================

@@ -173,7 +173,8 @@ bool DisplayManager::begin(int brightness, int panelRows)
     layout.maxDepartureRows = (layout.displayHeight / layout.rowHeight) - 1;
     layout.statusBarY = layout.displayHeight - layout.rowHeight;
     layout.statusBarBaseline = layout.displayHeight - 1;
-    layout.panelCount = panelRows * 2;
+    // layout.panelCount = panelRows * 2;
+    layout.panelCount = 1;
 
     HUB75_I2S_CFG::i2s_pins _pins = {
         R1_PIN, G1_PIN, B1_PIN, R2_PIN, G2_PIN, B2_PIN,
@@ -201,7 +202,7 @@ bool DisplayManager::begin(int brightness, int panelRows)
     dmaDisplay->clearScreen();
 
     // Set up drawing surface
-    if (panelRows > 1)
+    if (panelRows > 2)
     {
         // Multi-row: use VirtualMatrixPanel for coordinate remapping
         // 2 rows x 2 cols of 64x32 panels, serpentine chain
